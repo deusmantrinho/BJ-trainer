@@ -1,0 +1,474 @@
+<!-- index.html  — Blackjack Basic Strategy Trainer (tus reglas) -->
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>BJ Trainer (6D S17, D=9-11, SUR no vs A, no DAS/RSA)</title>
+  <style>
+    :root { font-family: -apple-system, system-ui, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 16px; }
+    .card { border: 1px solid #ccc; border-radius: 12px; padding: 14px; margin: 12px 0; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    button { padding: 10px 12px; border-radius: 10px; border: 1px solid #999; background: #f7f7f7; }
+    button.primary { background:#e8f5ff; border-color:#4aa3ff; }
+    button.good { background:#e7ffe7; border-color:#2dbf2d; }
+    button.bad { background:#ffe7e7; border-color:#d64545; }
+    .big { font-size: 18px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .muted { color:#666; }
+    .pill { padding:4px 8px; border:1px solid #bbb; border-radius:999px; }
+    .spacer { height: 8px; }
+    select { padding: 8px; border-radius: 10px; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border:1px solid #aaa; border-bottom-width:2px; padding:2px 6px; border-radius:6px; background:#fff; }
+  </style>
+</head>
+<body>
+  <h1 style="margin:0 0 8px 0;">Blackjack Trainer (tus reglas)</h1>
+  <div class="muted">
+    6 decks · BJ 3:2 · Dealer <b>S17</b> · <b>Double solo 9–11</b> · <b>Surrender no vs A</b> · <b>sin DAS</b> · <b>sin RSA</b> · Insurance: <b>NO</b>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <label class="pill">Modo:
+        <select id="mode">
+          <option value="mix">Mix (hard/soft/pairs/surrender)</option>
+          <option value="hard">Hard totals</option>
+          <option value="soft">Soft totals</option>
+          <option value="pair">Pair splitting</option>
+          <option value="surrender">Surrender only</option>
+        </select>
+      </label>
+
+      <label class="pill">Mostrar pista:
+        <select id="hints">
+          <option value="off">No</option>
+          <option value="on">Sí</option>
+        </select>
+      </label>
+
+      <label class="pill">Peso de Pairs en Mix:
+        <select id="pairWeight">
+          <option value="1">Normal</option>
+          <option value="2">Doble</option>
+          <option value="0.5">Mitad</option>
+        </select>
+      </label>
+
+      <button class="primary" id="newHand">Nueva mano</button>
+      <button id="reset">Reset stats</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div id="question" class="big"></div>
+    <div id="hintBox" class="muted" style="margin-top:6px; display:none;"></div>
+
+    <div class="spacer"></div>
+
+    <div class="row" id="actions">
+      <button data-act="H"><span class="kbd">H</span> Hit</button>
+      <button data-act="S"><span class="kbd">S</span> Stand</button>
+      <button data-act="D"><span class="kbd">D</span> Double</button>
+      <button data-act="SUR"><span class="kbd">R</span> Surrender</button>
+      <button data-act="P"><span class="kbd">P</span> Split</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div id="result" class="mono"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="pill">Correctas: <span id="ok">0</span></div>
+      <div class="pill">Incorrectas: <span id="bad">0</span></div>
+      <div class="pill">Racha: <span id="streak">0</span></div>
+      <div class="pill">Precisión: <span id="acc">0%</span></div>
+    </div>
+    <div class="muted" style="margin-top:8px;">
+      Tip: en iPhone abre este archivo en Safari. Si lo subes a GitHub Pages, lo puedes “Agregar a pantalla de inicio”.
+    </div>
+  </div>
+
+<script>
+/* =========================
+   1) TABLAS (tus charts)
+   ========================= */
+
+// Columnas dealer upcard
+const UPCARDS = ["2","3","4","5","6","7","8","9","10","A"];
+
+// HARD (8–17) según tu chart final v2
+// Valores: "H" hit, "S" stand, "D" double, "SUR" surrender
+const HARD = {
+  17: ["S","S","S","S","S","S","S","S","S","S"],
+  16: ["S","S","S","S","S","H","H","SUR","SUR","H"],
+  15: ["S","S","S","S","S","H","H","H","SUR","H"],
+  14: ["S","S","S","S","S","H","H","H","H","H"],
+  13: ["S","S","S","S","S","H","H","H","H","H"],
+  12: ["H","H","S","S","S","H","H","H","H","H"],
+  11: ["D","D","D","D","D","D","D","D","D","D"],
+  10: ["D","D","D","D","D","D","D","D","H","H"],
+   9: ["H","D","D","D","D","H","H","H","H","H"],
+   8: ["H","H","H","H","H","H","H","H","H","H"]
+};
+
+// SOFT (A,2 – A,9) según tu chart (sin doubles en soft, porque “double solo 9–11”)
+const SOFT = {
+  "A,9": ["S","S","S","S","S","S","S","S","S","S"],
+  "A,8": ["S","S","S","S","S","S","S","S","S","S"],
+  "A,7": ["S","S","S","S","S","S","S","S","H","H"],
+  "A,6": ["H","H","H","H","H","H","H","H","H","H"],
+  "A,5": ["H","H","H","H","H","H","H","H","H","H"],
+  "A,4": ["H","H","H","H","H","H","H","H","H","H"],
+  "A,3": ["H","H","H","H","H","H","H","H","H","H"],
+  "A,2": ["H","H","H","H","H","H","H","H","H","H"]
+};
+
+// PAIRS (sin DAS y sin RSA). Y=split, N=no split
+const PAIR = {
+  "A,A": ["Y","Y","Y","Y","Y","Y","Y","Y","Y","Y"],
+  "T,T": ["N","N","N","N","N","N","N","N","N","N"],
+  "9,9": ["Y","Y","Y","Y","Y","N","Y","Y","N","N"],
+  "8,8": ["Y","Y","Y","Y","Y","Y","Y","Y","Y","Y"],
+  "7,7": ["Y","Y","Y","Y","Y","Y","N","N","N","N"],
+  "6,6": ["N","Y","Y","Y","Y","N","N","N","N","N"],
+  "5,5": ["N","N","N","N","N","N","N","N","N","N"],
+  "4,4": ["N","N","N","N","N","N","N","N","N","N"],
+  "3,3": ["N","N","Y","Y","Y","Y","N","N","N","N"],
+  "2,2": ["N","N","Y","Y","Y","Y","N","N","N","N"]
+};
+
+// SURRENDER (solo estos spots)
+function surrenderAnswer(total, upcard){
+  // No surrender vs A
+  if (upcard === "A") return null;
+  if (total === 16 && (upcard === "9" || upcard === "10")) return "SUR";
+  if (total === 15 && upcard === "10") return "SUR";
+  return null;
+}
+
+/* =========================
+   2) LÓGICA DEL TRAINER
+   ========================= */
+
+let state = {
+  type: null,      // "hard" | "soft" | "pair" | "surrender"
+  player: null,    // e.g., 16 | "A,7" | "8,8"
+  upcard: null,    // "2".."A"
+  correct: null,   // "H"|"S"|"D"|"SUR"|"P" or ("N" for pair)
+  explain: ""
+};
+
+let stats = { ok:0, bad:0, streak:0 };
+
+const elQ = document.getElementById("question");
+const elR = document.getElementById("result");
+const elOk = document.getElementById("ok");
+const elBad = document.getElementById("bad");
+const elStreak = document.getElementById("streak");
+const elAcc = document.getElementById("acc");
+const elMode = document.getElementById("mode");
+const elHints = document.getElementById("hints");
+const elHintBox = document.getElementById("hintBox");
+const elPairWeight = document.getElementById("pairWeight");
+
+function rnd(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+function updateStats(){
+  elOk.textContent = stats.ok;
+  elBad.textContent = stats.bad;
+  elStreak.textContent = stats.streak;
+  const total = stats.ok + stats.bad;
+  const acc = total ? Math.round((stats.ok/total)*100) : 0;
+  elAcc.textContent = acc + "%";
+}
+
+function pickUpcard(){ return rnd(UPCARDS); }
+
+function pickType(){
+  const mode = elMode.value;
+  if (mode !== "mix") return mode;
+
+  // Mix con pesos simples
+  const pw = parseFloat(elPairWeight.value || "1");
+  const weights = [
+    { t:"hard", w: 1.0 },
+    { t:"soft", w: 1.0 },
+    { t:"pair", w: pw  },
+    { t:"surrender", w: 0.7 } // un poco menos
+  ];
+  const sum = weights.reduce((a,b)=>a+b.w,0);
+  let x = Math.random()*sum;
+  for (const it of weights){
+    x -= it.w;
+    if (x <= 0) return it.t;
+  }
+  return "hard";
+}
+
+function computeCorrect(type, player, upcard){
+  const j = UPCARDS.indexOf(upcard);
+  if (j < 0) throw new Error("Upcard inválida");
+
+  if (type === "hard"){
+    const row = HARD[player];
+    const ans = row[j];
+    // (por si acaso) si aparece D pero no es 9–11, fallback:
+    if (ans === "D" && !(player===9 || player===10 || player===11)) return "H";
+    // si aparece SUR vs A, fallback:
+    if (ans === "SUR" && upcard==="A") return "H";
+    return ans;
+  }
+
+  if (type === "soft"){
+    const row = SOFT[player];
+    return row[j];
+  }
+
+  if (type === "pair"){
+    const row = PAIR[player];
+    const yn = row[j]; // "Y"|"N"
+    return yn === "Y" ? "P" : "N";
+  }
+
+  if (type === "surrender"){
+    // Generamos solo manos relevantes, pero por si acaso:
+    const sur = surrenderAnswer(player, upcard);
+    return sur ? "SUR" : "H"; // si no hay surrender, la decisión real sale del hard table
+  }
+
+  throw new Error("Tipo inválido");
+}
+
+function buildExplain(type, player, upcard, correct){
+  if (type === "pair"){
+    return `Pair ${player} vs ${upcard} → ${correct==="P" ? "SPLIT" : "NO split"}`;
+  }
+  if (type === "soft"){
+    return `Soft ${player} vs ${upcard} → ${correct}`;
+  }
+  if (type === "hard"){
+    return `Hard ${player} vs ${upcard} → ${correct}`;
+  }
+  if (type === "surrender"){
+    if (correct === "SUR") return `Spot de surrender: ${player} vs ${upcard} → SUR`;
+    return `No hay surrender ahí: ${player} vs ${upcard} → seguir según hard table`;
+  }
+  return "";
+}
+
+function showHand(){
+  // reset UI
+  elR.textContent = "";
+  [...document.querySelectorAll("#actions button")].forEach(b=>{
+    b.classList.remove("good","bad");
+  });
+
+  const type = pickType();
+  const upcard = pickUpcard();
+
+  let player;
+
+  if (type === "hard"){
+    player = parseInt(rnd(Object.keys(HARD)),10);
+  } else if (type === "soft"){
+    player = rnd(Object.keys(SOFT));
+  } else if (type === "pair"){
+    player = rnd(Object.keys(PAIR));
+  } else if (type === "surrender"){
+    // solo generar spots relevantes
+    const candidates = [
+      {total:16, up:"9"},
+      {total:16, up:"10"},
+      {total:15, up:"10"}
+    ];
+    const pick = rnd(candidates);
+    player = pick.total;
+    // forzamos upcard a ser el del spot
+    state.upcard = pick.up;
+  }
+
+  // Si es surrender mode, usamos upcard forzado; si no, normal
+  const finalUp = (type === "surrender") ? state.upcard : upcard;
+
+  const correct = computeCorrect(type, player, finalUp);
+  const explain = buildExplain(type, player, finalUp, correct);
+
+  state = { type, player, upcard: finalUp, correct, explain };
+
+  // Pregunta
+  if (type === "pair"){
+    elQ.innerHTML = `Tu mano: <b>${player}</b> (par) — Dealer: <b>${finalUp}</b> <span class="muted">(Split? Y/N)</span>`;
+  } else if (type === "soft"){
+    elQ.innerHTML = `Tu mano: <b>${player}</b> (soft) — Dealer: <b>${finalUp}</b>`;
+  } else {
+    elQ.innerHTML = `Tu total: <b>${player}</b> (hard) — Dealer: <b>${finalUp}</b>`;
+  }
+
+  // Mostrar/ocultar botones según tipo
+  toggleButtonsByType(type);
+
+  // Hints
+  if (elHints.value === "on"){
+    elHintBox.style.display = "block";
+    elHintBox.textContent = hintFor(state);
+  } else {
+    elHintBox.style.display = "none";
+    elHintBox.textContent = "";
+  }
+}
+
+function toggleButtonsByType(type){
+  const btnH = document.querySelector('button[data-act="H"]');
+  const btnS = document.querySelector('button[data-act="S"]');
+  const btnD = document.querySelector('button[data-act="D"]');
+  const btnSUR = document.querySelector('button[data-act="SUR"]');
+  const btnP = document.querySelector('button[data-act="P"]');
+
+  // default visible
+  [btnH,btnS,btnD,btnSUR,btnP].forEach(b=>b.style.display="inline-block");
+
+  if (type === "pair"){
+    // Solo Split o No split (lo respondemos con P o S (stand)?? mejor: P o H como "No split".
+    // Dejamos botones: Split (P) y "No split" usando Stand (S).
+    btnH.style.display="none";
+    btnD.style.display="none";
+    btnSUR.style.display="none";
+    btnS.textContent = "No Split";
+    btnP.textContent = "Split";
+  } else {
+    // restaurar textos
+    btnS.innerHTML = '<span class="kbd">S</span> Stand';
+    btnP.innerHTML = '<span class="kbd">P</span> Split';
+  }
+
+  if (type === "soft"){
+    // Double no aplica en soft con tus reglas
+    btnD.style.display="none";
+    // Surrender no aplica en soft table aquí
+    btnSUR.style.display="none";
+    // Split tampoco (porque no generamos pares en soft)
+    btnP.style.display="none";
+  }
+
+  if (type === "hard"){
+    btnP.style.display="none"; // no generamos manos de split aquí
+    // SUR solo aparece en 15/16 vs 9/10; igual lo dejamos visible.
+  }
+
+  if (type === "surrender"){
+    // sólo queremos SUR vs esos spots; pero dejamos H también por si quieres practicar fallback mental.
+    btnP.style.display="none";
+    btnD.style.display="none";
+    btnS.style.display="none";
+  }
+}
+
+function hintFor(s){
+  // Pistas cortas basadas en reglas
+  const u = s.upcard;
+  if (s.type === "pair"){
+    return "Pista: Sin DAS, varios splits se vuelven más conservadores (p.ej. 4,4 no se split).";
+  }
+  if (s.type === "soft"){
+    return "Pista: Con double SOLO 9–11, aquí casi todo es Stand (A8+) o Hit (A2–A6).";
+  }
+  if (s.type === "hard"){
+    if (s.player === 16) return "Pista: 16 vs 9/10 es spot clásico de surrender; vs A no puedes.";
+    if (s.player === 15) return "Pista: 15 vs 10 es surrender; vs A no puedes.";
+    if (s.player === 11) return "Pista: 11 dobla incluso vs A (según tu chart).";
+    return "Pista: Piensa en dealer 2–6 como 'bust cards' y 7–A como 'peligro'.";
+  }
+  if (s.type === "surrender"){
+    return "Pista: Surrender solo 16 vs 9/10 y 15 vs 10 (y nunca vs A).";
+  }
+  return "";
+}
+
+function submitAction(act){
+  if (!state.correct) return;
+
+  // En pair mode, interpretamos Stand como "No Split"
+  let user = act;
+  if (state.type === "pair" && act === "S") user = "N";
+
+  const correct = state.correct;
+
+  const buttons = [...document.querySelectorAll("#actions button")];
+  buttons.forEach(b=>b.classList.remove("good","bad"));
+
+  // marcar botón presionado
+  const pressed = document.querySelector(`#actions button[data-act="${act}"]`);
+  if (pressed){
+    pressed.classList.add(user === correct ? "good" : "bad");
+  }
+
+  if (user === correct){
+    stats.ok++;
+    stats.streak++;
+    elR.textContent = `✅ Correcto. ${state.explain}`;
+  } else {
+    stats.bad++;
+    stats.streak = 0;
+    elR.textContent = `❌ Incorrecto. Correcto: ${pretty(correct)}.  ${state.explain}`;
+  }
+
+  updateStats();
+}
+
+function pretty(c){
+  if (c === "H") return "HIT";
+  if (c === "S") return "STAND";
+  if (c === "D") return "DOUBLE";
+  if (c === "SUR") return "SURRENDER";
+  if (c === "P") return "SPLIT";
+  if (c === "N") return "NO SPLIT";
+  return c;
+}
+
+/* =========================
+   3) EVENTOS
+   ========================= */
+
+document.getElementById("newHand").addEventListener("click", showHand);
+document.getElementById("reset").addEventListener("click", ()=>{
+  stats = { ok:0, bad:0, streak:0 };
+  updateStats();
+  elR.textContent = "";
+});
+
+document.getElementById("mode").addEventListener("change", showHand);
+document.getElementById("hints").addEventListener("change", ()=>{
+  if (elHints.value === "on"){
+    elHintBox.style.display = "block";
+    elHintBox.textContent = hintFor(state);
+  } else {
+    elHintBox.style.display = "none";
+  }
+});
+document.getElementById("pairWeight").addEventListener("change", showHand);
+
+document.querySelectorAll("#actions button").forEach(btn=>{
+  btn.addEventListener("click", ()=> submitAction(btn.dataset.act));
+});
+
+// teclado opcional (si estás con teclado BT en iPad/Mac)
+window.addEventListener("keydown", (e)=>{
+  const k = e.key.toLowerCase();
+  if (k === "h") submitAction("H");
+  if (k === "s") submitAction("S");
+  if (k === "d") submitAction("D");
+  if (k === "r") submitAction("SUR");
+  if (k === "p") submitAction("P");
+  if (k === "n") showHand();
+});
+
+// init
+updateStats();
+showHand();
+</script>
+</body>
+</html>
